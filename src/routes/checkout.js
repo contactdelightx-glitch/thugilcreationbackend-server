@@ -5,6 +5,7 @@ const notify = require('../notify');
 const { requireUser } = require('../auth');
 const { zipSync } = require('fflate');
 const { razorpayKeys, razorpayCreateOrder } = require('../razorpay');
+const offers = require('../offers');
 
 const router = Router();
 
@@ -51,13 +52,15 @@ router.post('/api/store/checkout', requireUser, async (req, res) => {
   try {
     // price and name are read here, so nobody can pay less by editing the cart in the browser
     const items = [];
+    const running = await offers.runningOffers(); // offers running right now: the price charged is the offer price
     for (const { category, id } of list) {
       const nameCol = category === 'free_image' ? 'NULL::varchar' : 'name';
       const { rows } = await pool.query(
         `SELECT id, ${nameCol} AS name, split_part(btrim(image_url), ' ', 1) AS image_url, listing_rate::float AS listing_rate, final_price::float AS final_price FROM ${TABLES[category]} WHERE id = $1`, [id]
       );
       if (!rows[0]) return res.status(400).json({ error: 'A design in the cart is no longer available. Please remove it and try again.' });
-      items.push({ category, design_id: id, name: rows[0].name || 'Free design', image_url: rows[0].image_url, price: rows[0].listing_rate, final_price: rows[0].final_price });
+      const priced = offers.withOffer({ ...rows[0], category }, running);
+      items.push({ category, design_id: id, name: rows[0].name || 'Free design', image_url: rows[0].image_url, price: priced.listing_rate, final_price: priced.final_price });
     }
 
     // a design is bought once

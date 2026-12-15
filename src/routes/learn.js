@@ -7,6 +7,7 @@ const s3 = require('../s3');
 const { requireUser } = require('../auth');
 const { razorpayKeys, razorpayCreateOrder } = require('../razorpay');
 const { certificatePdf } = require('../certificatePdf');
+const courseOffers = require('../courseOffers');
 
 const router = Router();
 
@@ -17,7 +18,7 @@ const PRO_EXTRA = 1000;
 const ELITE_EXTRA = 3000;
 const PACKAGE_NAMES = { basic: 'Basic', standard: 'Standard', pro: 'Pro', elite: 'Elite' };
 
-function packagesOf(course) {
+function packagesOf(course, offer = null) {
   const certFee = course.certificate_with_price > course.price ? Math.round((course.certificate_with_price - course.price) * 100) / 100 : null;
   const list = [{ key: 'basic', price: course.price, certificate_fee: 0, doubt_support_fee: 0 }];
   if (certFee !== null) {
@@ -27,7 +28,11 @@ function packagesOf(course) {
       { key: 'elite', price: course.price + certFee + ELITE_EXTRA, certificate_fee: certFee, doubt_support_fee: ELITE_EXTRA },
     );
   }
-  return list.map((p) => ({ ...p, name: PACKAGE_NAMES[p.key] }));
+  return list.map((p) => {
+    const o = courseOffers.priceWith(p.price, offer); // a running offer takes its percentage off every package
+    const discount = o.offer_percent ? Math.round((p.price - o.price) * 100) / 100 : 0;
+    return { ...p, ...o, discount_amount: discount, name: PACKAGE_NAMES[p.key] };
+  });
 }
 
 // which package an enrolment was bought as, read back from what was charged
@@ -75,7 +80,8 @@ router.post('/api/store/courses/:id/checkout', requireUser, async (req, res) => 
   try {
     const course = await loadCourse(id);
     if (!course) return res.status(404).json({ error: 'This course is not available' });
-    const pack = packagesOf(course).find((p) => p.key === req.body?.package);
+    const offer = courseOffers.offerFor(await courseOffers.runningOffers(), id);
+    const pack = packagesOf(course, offer).find((p) => p.key === req.body?.package);
     if (!pack) return res.status(400).json({ error: 'Please choose one of the packages' });
     if (pack.price < 1) return res.status(400).json({ error: 'This course has no price to pay' });
     if (await activeEnrollment(req.customerId, id)) return res.status(409).json({ error: 'You are already enrolled in this course.' });
@@ -84,7 +90,7 @@ router.post('/api/store/courses/:id/checkout', requireUser, async (req, res) => 
     const order = await razorpayCreateOrder({ amountPaise, receipt: `k${req.customerId}-${id}-${Date.now()}` });
     await pool.query(
       'INSERT INTO checkout_sessions (razorpay_order_id, customer_id, amount, items) VALUES ($1, $2, $3, $4)',
-      [order.id, req.customerId, pack.price, JSON.stringify({ kind: 'course', course_id: id, package: pack.key, base_price: course.price, certificate_fee: pack.certificate_fee, doubt_support_fee: pack.doubt_support_fee, duration_months: course.duration_months })]
+      [order.id, req.customerId, pack.price, JSON.stringify({ kind: 'course', course_id: id, package: pack.key, base_price: course.price, discount_percentage: pack.offer_percent || 0, discount_amount: pack.discount_amount, certificate_fee: pack.certificate_fee, doubt_support_fee: pack.doubt_support_fee, duration_months: course.duration_months })]
     );
     res.json({ orderId: order.id, amount: amountPaise, currency: 'INR', keyId: razorpayKeys().id, total: pack.price, package: pack.name });
   } catch (err) {
@@ -142,11 +148,12 @@ router.post('/api/store/courses/checkout/verify', requireUser, async (req, res) 
     const days = (it.duration_months > 0 ? it.duration_months : 6) * 30;
     const e = (await client.query(
       `INSERT INTO enrollments (customer_id, student_name, student_email, course_id, enrollment_type, payment_status, base_price,
-                                certificate_included, certificate_fee, doubt_support_included, doubt_support_fee, amount_paid,
+                                discount_percentage, discount_amount, certificate_included, certificate_fee, doubt_support_included, doubt_support_fee, amount_paid,
                                 payment_method, razorpay_order_id, razorpay_payment_id, expires_at, access_duration_days)
-       VALUES ($1,$2,$3,$4,'purchase','completed',$5,$6,$7,$8,$9,$10,'razorpay',$11,$12, NOW() + make_interval(days => $13::int), $13::int)
+       VALUES ($1,$2,$3,$4,'purchase','completed',$5,$6,$7,$8,$9,$10,$11,$12,'razorpay',$13,$14, NOW() + make_interval(days => $15::int), $15::int)
        RETURNING id`,
       [req.customerId, user.full_name || null, user.email || 'unknown', it.course_id, it.base_price,
+       it.discount_percentage || 0, it.discount_amount || 0,
        it.certificate_fee > 0, it.certificate_fee, it.doubt_support_fee > 0, it.doubt_support_fee, session.amount,
        orderId, paymentId, days]
     )).rows[0];

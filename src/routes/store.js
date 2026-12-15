@@ -3,6 +3,8 @@ const pool = require('../db');
 const bunny = require('../bunny');
 const s3 = require('../s3');
 const { packagesOf } = require('./learn');
+const courseOffers = require('../courseOffers');
+const offers = require('../offers');
 
 const router = Router();
 
@@ -101,7 +103,8 @@ router.get('/api/store/designs', async (req, res) => {
       `SELECT * FROM ${source} ${clause} ORDER BY created_at DESC, id DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
       [...params, limit, offset]
     );
-    res.json({ data: rows, total, offset, limit, hasMore: offset + rows.length < total });
+    const running = await offers.runningOffers();
+    res.json({ data: rows.map((r) => offers.withOffer(r, running)), total, offset, limit, hasMore: offset + rows.length < total });
   } catch (err) {
     console.error('GET /api/store/designs failed:', err.message);
     res.status(500).json({ error: 'Failed to fetch designs' });
@@ -158,7 +161,8 @@ router.get('/api/store/courses', async (req, res) => {
         WHERE c.is_published
         ORDER BY c.created_at DESC, c.id DESC`
     );
-    res.json({ data: await Promise.all(rows.map(async (r) => ({ ...r, thumbnail_url: await s3.freshUrl(r.thumbnail_url) }))) });
+    const running = await courseOffers.runningOffers();
+    res.json({ data: await Promise.all(rows.map(async (r) => ({ ...courseOffers.courseWith(r, courseOffers.offerFor(running, r.id)), thumbnail_url: await s3.freshUrl(r.thumbnail_url) }))) });
   } catch (err) {
     console.error('GET /api/store/courses failed:', err.message);
     res.status(500).json({ error: 'Failed to fetch courses' });
@@ -190,6 +194,7 @@ router.get('/api/store/courses/:id', async (req, res) => {
         WHERE c.id = $1 AND c.is_published`, [id]
     );
     if (!head.rowCount) return res.status(404).json({ error: 'Course not found' });
+    const offer = courseOffers.offerFor(await courseOffers.runningOffers(), id);
 
     const [points, sections, videos, software, reviews] = await Promise.all([
       pool.query('SELECT text FROM course_learning_points WHERE course_id = $1 ORDER BY position, id', [id]),
@@ -216,7 +221,7 @@ router.get('/api/store/courses/:id', async (req, res) => {
     const rated = reviews.rows.filter((r) => r.rating);
     res.json({
       course: {
-        ...head.rows[0],
+        ...courseOffers.courseWith(head.rows[0], offer),
         thumbnail_url: await s3.freshUrl(head.rows[0].thumbnail_url),
         sections: list.length,
         videos: list.reduce((n, s) => n + s.videos.length, 0),
@@ -225,7 +230,7 @@ router.get('/api/store/courses/:id', async (req, res) => {
         avg_rating: rated.length ? Math.round((rated.reduce((n, r) => n + r.rating, 0) / rated.length) * 10) / 10 : null,
       },
       preview,
-      packages: packagesOf(head.rows[0]),
+      packages: packagesOf(head.rows[0], offer),
       learningPoints: points.rows.map((p) => p.text),
       sections: list,
       software: software.rows,

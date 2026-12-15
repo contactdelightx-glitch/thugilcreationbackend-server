@@ -23,6 +23,8 @@ const doubtRoutes = require('./routes/doubts');
 const razorpayWebhookRoutes = require('./routes/razorpayWebhook');
 const designPackageRoutes = require('./routes/designPackages');
 const designRequestRoutes = require('./routes/designRequests');
+const designOfferRoutes = require('./routes/designOffers');
+const courseOfferRoutes = require('./routes/courseOffers');
 
 const app = express();
 
@@ -87,5 +89,7 @@ app.use(learnRoutes);
 app.use(doubtRoutes);
 app.use(designPackageRoutes);
 app.use(designRequestRoutes);
+app.use(designOfferRoutes);
+app.use(courseOfferRoutes);
 
 module.exports = app;

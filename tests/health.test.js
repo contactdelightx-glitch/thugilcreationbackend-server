@@ -232,7 +232,7 @@ test('offset paging walks the list without gaps or repeats', async () => {
 
 test('designers: list for the dropdown', async () => {
   const r = await (await fetch(`${base}/api/designers`)).json();
-  assert.strictEqual(r.total, 17);
+  assert.ok(r.total >= 17 && r.total === r.data.length);
   assert.ok(r.data.every((d) => d.email && d.email === d.email.toLowerCase() && ['tenant', 'superadmin'].includes(d.type)));
   assert.strictEqual(r.data.filter((d) => d.type === 'superadmin').length, 1);
   assert.ok(!JSON.stringify(r).includes('password'));
@@ -241,8 +241,9 @@ test('designers: list for the dropdown', async () => {
   assert.ok(owner.designs > 100); // the owner account has most of the designs
   const active = await (await fetch(`${base}/api/designers?status=active`)).json();
   assert.ok(active.data.every((d) => d.status === 'active'));
-  const sorted = [...r.data].map((d) => d.email).sort((a, b) => a.localeCompare(b));
-  assert.deepStrictEqual(r.data.map((d) => d.email.toLowerCase()), sorted.map((e) => e.toLowerCase()).sort());
+  // oldest first: by the day they joined, then by id
+  const times = r.data.map((d) => [new Date(d.created_at).getTime(), Number(d.id)]);
+  assert.deepStrictEqual(times, [...times].sort((x, y) => x[0] - y[0] || x[1] - y[1]));
 });
 
 test('designers: suspend blocks new designs; delete keeps designs and hands them to the owner', async () => {

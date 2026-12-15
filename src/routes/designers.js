@@ -68,7 +68,7 @@ router.get('/api/designers/:id/designs', async (req, res) => {
  *     parameters:
  *       - { in: query, name: status, schema: { type: string, enum: [all, active], default: all }, description: Use active for the designer dropdown }
  *     responses:
- *       200: { description: Designers ordered by email }
+ *       200: { description: Designers, oldest first }
  */
 router.get('/api/designers', async (req, res) => {
   const activeOnly = req.query.status === 'active';
@@ -80,7 +80,7 @@ router.get('/api/designers', async (req, res) => {
            SELECT LOWER(designer_email) AS email, COUNT(*) AS n FROM (${COUNTS}) x GROUP BY 1
          ) c ON c.email = LOWER(d.email)
         ${activeOnly ? "WHERE d.status = 'active'" : ''}
-        ORDER BY LOWER(d.email)`
+        ORDER BY d.created_at ASC, d.id ASC`
     );
     res.json({ data: rows, total: rows.length });
   } catch (err) {
