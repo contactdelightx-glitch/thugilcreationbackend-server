@@ -44,7 +44,6 @@ router.get('/health', (req, res) => {
  *               type: object
  *               properties:
  *                 status: { type: string, example: ok }
- *                 database: { type: string, example: thugilcreations }
  *                 latencyMs: { type: number, example: 4 }
  *       503:
  *         description: Database is unreachable
@@ -52,15 +51,11 @@ router.get('/health', (req, res) => {
 router.get('/health/db', async (req, res) => {
   const start = Date.now();
   try {
-    const { rows } = await pool.query('select current_database() as database');
-    res.status(200).json({
-      status: 'ok',
-      database: rows[0].database,
-      latencyMs: Date.now() - start,
-    });
+    await pool.query('select 1');
+    res.status(200).json({ status: 'ok', latencyMs: Date.now() - start }); // no database name: this address is public
   } catch (err) {
     console.error('DB health check failed:', err.message);
-    res.status(503).json({ status: 'error', database: 'unreachable' });
+    res.status(503).json({ status: 'error' });
   }
 });
 
