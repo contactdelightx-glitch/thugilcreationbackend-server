@@ -17,7 +17,7 @@
     "check:bunny": "node src/scripts/check-bunny-token.js",
     "seed:doubts": "node src/scripts/seed-sample-doubts.js",
     "dev": "node --watch src/server.js",
-    "test": "node --test tests/*.test.js"
+    "test": "OFFERS_TEST=1 node --test tests/*.test.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1169.0",

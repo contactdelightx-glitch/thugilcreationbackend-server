@@ -12,34 +12,32 @@ const courseOffers = require('../courseOffers');
 const router = Router();
 
 // ---------- the packages of a course ----------
-// Basic is the course price. Standard adds the certificate (the course's own with-certificate price).
-// Pro and Elite add doubt support / mentoring on top of Standard (these two amounts are a business rule kept here, in one place).
-const PRO_EXTRA = 1000;
-const ELITE_EXTRA = 3000;
-const PACKAGE_NAMES = { basic: 'Basic', standard: 'Standard', pro: 'Pro', elite: 'Elite' };
+// The admin creates them per course (table course_packages): a price, what is included and a checklist each.
+// A course nobody has set packages for is sold as one Basic package at the course price.
+const packageRows = async (courseId, db = pool) => (await db.query(
+  `SELECT id, name, tagline, price::float AS price, includes_certificate, includes_doubt_support,
+          certificate_fee::float AS certificate_fee, doubt_support_fee::float AS doubt_support_fee, is_popular, features
+     FROM course_packages WHERE course_id = $1 AND is_active ORDER BY position, id`, [courseId])).rows;
 
-function packagesOf(course, offer = null) {
-  const certFee = course.certificate_with_price > course.price ? Math.round((course.certificate_with_price - course.price) * 100) / 100 : null;
-  const list = [{ key: 'basic', price: course.price, certificate_fee: 0, doubt_support_fee: 0 }];
-  if (certFee !== null) {
-    list.push(
-      { key: 'standard', price: course.price + certFee, certificate_fee: certFee, doubt_support_fee: 0 },
-      { key: 'pro', price: course.price + certFee + PRO_EXTRA, certificate_fee: certFee, doubt_support_fee: PRO_EXTRA },
-      { key: 'elite', price: course.price + certFee + ELITE_EXTRA, certificate_fee: certFee, doubt_support_fee: ELITE_EXTRA },
-    );
-  }
+function packagesOf(course, rows = [], offer = null) {
+  const list = rows.length ? rows : [{
+    id: null, name: 'Basic', tagline: 'Learn at your own pace', price: course.price, includes_certificate: false, includes_doubt_support: false,
+    certificate_fee: 0, doubt_support_fee: 0, is_popular: false,
+    features: [{ text: 'Full core video lectures', included: true }, { text: course.duration_months > 0 ? `${course.duration_months} ${course.duration_months === 1 ? 'month' : 'months'} access & updates` : 'Access & updates', included: true }],
+  }];
   return list.map((p) => {
     const o = courseOffers.priceWith(p.price, offer); // a running offer takes its percentage off every package
     const discount = o.offer_percent ? Math.round((p.price - o.price) * 100) / 100 : 0;
-    return { ...p, ...o, discount_amount: discount, name: PACKAGE_NAMES[p.key] };
+    return { ...p, ...o, key: p.id == null ? 'basic' : String(p.id), discount_amount: discount };
   });
 }
 
-// which package an enrolment was bought as, read back from what was charged
+// which package an enrolment was bought as: the name saved with it (older ones are read back from what was charged)
 function packageOfEnrollment(e) {
+  if (e.package_name) return e.package_name;
   if (!e.certificate_included) return 'Basic';
   if (!e.doubt_support_included) return 'Standard';
-  return Number(e.doubt_support_fee) >= ELITE_EXTRA ? 'Elite' : 'Pro';
+  return Number(e.doubt_support_fee) >= 3000 ? 'Elite' : 'Pro';
 }
 
 const loadCourse = async (id) => (await pool.query(
@@ -81,7 +79,8 @@ router.post('/api/store/courses/:id/checkout', requireUser, async (req, res) => 
     const course = await loadCourse(id);
     if (!course) return res.status(404).json({ error: 'This course is not available' });
     const offer = courseOffers.offerFor(await courseOffers.runningOffers(), id);
-    const pack = packagesOf(course, offer).find((p) => p.key === req.body?.package);
+    const all = packagesOf(course, await packageRows(id), offer);
+    const pack = req.body?.package === undefined && all.length === 1 ? all[0] : all.find((p) => p.key === String(req.body?.package) || p.name.toLowerCase() === String(req.body?.package).toLowerCase());
     if (!pack) return res.status(400).json({ error: 'Please choose one of the packages' });
     if (pack.price < 1) return res.status(400).json({ error: 'This course has no price to pay' });
     if (await activeEnrollment(req.customerId, id)) return res.status(409).json({ error: 'You are already enrolled in this course.' });
@@ -90,7 +89,7 @@ router.post('/api/store/courses/:id/checkout', requireUser, async (req, res) => 
     const order = await razorpayCreateOrder({ amountPaise, receipt: `k${req.customerId}-${id}-${Date.now()}` });
     await pool.query(
       'INSERT INTO checkout_sessions (razorpay_order_id, customer_id, amount, items) VALUES ($1, $2, $3, $4)',
-      [order.id, req.customerId, pack.price, JSON.stringify({ kind: 'course', course_id: id, package: pack.key, base_price: course.price, discount_percentage: pack.offer_percent || 0, discount_amount: pack.discount_amount, certificate_fee: pack.certificate_fee, doubt_support_fee: pack.doubt_support_fee, duration_months: course.duration_months })]
+      [order.id, req.customerId, pack.price, JSON.stringify({ kind: 'course', course_id: id, package: pack.name, includes_certificate: pack.includes_certificate, includes_doubt_support: pack.includes_doubt_support, base_price: Math.round(((pack.price_before_offer ?? pack.price) - pack.certificate_fee - pack.doubt_support_fee) * 100) / 100, discount_percentage: pack.offer_percent || 0, discount_amount: pack.discount_amount, certificate_fee: pack.certificate_fee, doubt_support_fee: pack.doubt_support_fee, duration_months: course.duration_months })]
     );
     res.json({ orderId: order.id, amount: amountPaise, currency: 'INR', keyId: razorpayKeys().id, total: pack.price, package: pack.name });
   } catch (err) {
@@ -149,13 +148,13 @@ router.post('/api/store/courses/checkout/verify', requireUser, async (req, res) 
     const e = (await client.query(
       `INSERT INTO enrollments (customer_id, student_name, student_email, course_id, enrollment_type, payment_status, base_price,
                                 discount_percentage, discount_amount, certificate_included, certificate_fee, doubt_support_included, doubt_support_fee, amount_paid,
-                                payment_method, razorpay_order_id, razorpay_payment_id, expires_at, access_duration_days)
-       VALUES ($1,$2,$3,$4,'purchase','completed',$5,$6,$7,$8,$9,$10,$11,$12,'razorpay',$13,$14, NOW() + make_interval(days => $15::int), $15::int)
+                                payment_method, razorpay_order_id, razorpay_payment_id, expires_at, access_duration_days, package_name)
+       VALUES ($1,$2,$3,$4,'purchase','completed',$5,$6,$7,$8,$9,$10,$11,$12,'razorpay',$13,$14, NOW() + make_interval(days => $15::int), $15::int, $16)
        RETURNING id`,
       [req.customerId, user.full_name || null, user.email || 'unknown', it.course_id, it.base_price,
        it.discount_percentage || 0, it.discount_amount || 0,
-       it.certificate_fee > 0, it.certificate_fee, it.doubt_support_fee > 0, it.doubt_support_fee, session.amount,
-       orderId, paymentId, days]
+       it.includes_certificate ?? it.certificate_fee > 0, it.certificate_fee, it.includes_doubt_support ?? it.doubt_support_fee > 0, it.doubt_support_fee, session.amount,
+       orderId, paymentId, days, it.package || null]
     )).rows[0];
     await client.query('DELETE FROM checkout_sessions WHERE razorpay_order_id = $1', [orderId]);
     await client.query('COMMIT');
@@ -215,11 +214,11 @@ router.get('/api/store/enrollments/:id', requireUser, async (req, res) => {
   try {
     const e = (await pool.query(
       `SELECT e.id, e.course_id, c.title AS course_title, e.amount_paid::float AS amount, e.enrolled_at, e.expires_at,
-              e.razorpay_payment_id AS payment_id, e.certificate_included, e.doubt_support_included, e.doubt_support_fee
+              e.razorpay_payment_id AS payment_id, e.certificate_included, e.doubt_support_included, e.doubt_support_fee, e.package_name
          FROM enrollments e JOIN courses c ON c.id = e.course_id
         WHERE e.id = $1 AND e.customer_id = $2 AND e.payment_status = 'completed'`, [id, req.customerId])).rows[0];
     if (!e) return res.status(404).json({ error: 'Enrolment not found' });
-    const { certificate_included, doubt_support_included, doubt_support_fee, ...rest } = e;
+    const { certificate_included, doubt_support_included, doubt_support_fee, package_name, ...rest } = e;
     res.json({ ...rest, package: packageOfEnrollment(e) });
   } catch (err) {
     console.error('GET /api/store/enrollments/:id failed:', err.message);
@@ -655,3 +654,4 @@ router.get('/api/store/learn/:courseId/certificate/download', requireUser, async
 
 module.exports = router;
 module.exports.packagesOf = packagesOf;
+module.exports.packageRows = packageRows;

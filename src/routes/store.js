@@ -2,7 +2,7 @@ const { Router } = require('express');
 const pool = require('../db');
 const bunny = require('../bunny');
 const s3 = require('../s3');
-const { packagesOf } = require('./learn');
+const { packagesOf, packageRows } = require('./learn');
 const courseOffers = require('../courseOffers');
 const offers = require('../offers');
 
@@ -162,7 +162,9 @@ router.get('/api/store/courses', async (req, res) => {
         ORDER BY c.created_at DESC, c.id DESC`
     );
     const running = await courseOffers.runningOffers();
-    res.json({ data: await Promise.all(rows.map(async (r) => ({ ...courseOffers.courseWith(r, courseOffers.offerFor(running, r.id)), thumbnail_url: await s3.freshUrl(r.thumbnail_url) }))) });
+    const pk = (await pool.query('SELECT course_id, price::float AS price, includes_certificate FROM course_packages WHERE is_active')).rows;
+    const pkOf = (id) => pk.filter((p) => String(p.course_id) === String(id));
+    res.json({ data: await Promise.all(rows.map(async (r) => ({ ...courseOffers.courseWith(courseOffers.fromPackages(r, pkOf(r.id)), courseOffers.offerFor(running, r.id)), thumbnail_url: await s3.freshUrl(r.thumbnail_url) }))) });
   } catch (err) {
     console.error('GET /api/store/courses failed:', err.message);
     res.status(500).json({ error: 'Failed to fetch courses' });
@@ -195,6 +197,7 @@ router.get('/api/store/courses/:id', async (req, res) => {
     );
     if (!head.rowCount) return res.status(404).json({ error: 'Course not found' });
     const offer = courseOffers.offerFor(await courseOffers.runningOffers(), id);
+    const pkgRows = await packageRows(id);
 
     const [points, sections, videos, software, reviews] = await Promise.all([
       pool.query('SELECT text FROM course_learning_points WHERE course_id = $1 ORDER BY position, id', [id]),
@@ -221,7 +224,7 @@ router.get('/api/store/courses/:id', async (req, res) => {
     const rated = reviews.rows.filter((r) => r.rating);
     res.json({
       course: {
-        ...courseOffers.courseWith(head.rows[0], offer),
+        ...courseOffers.courseWith(courseOffers.fromPackages(head.rows[0], pkgRows), offer),
         thumbnail_url: await s3.freshUrl(head.rows[0].thumbnail_url),
         sections: list.length,
         videos: list.reduce((n, s) => n + s.videos.length, 0),
@@ -230,7 +233,7 @@ router.get('/api/store/courses/:id', async (req, res) => {
         avg_rating: rated.length ? Math.round((rated.reduce((n, r) => n + r.rating, 0) / rated.length) * 10) / 10 : null,
       },
       preview,
-      packages: packagesOf(head.rows[0], offer),
+      packages: packagesOf(head.rows[0], pkgRows, offer),
       learningPoints: points.rows.map((p) => p.text),
       sections: list,
       software: software.rows,

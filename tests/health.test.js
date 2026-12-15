@@ -1320,7 +1320,7 @@ test('course enrolment: pay for a package, get access to the lessons, others are
 
     // the public course lists the packages, priced by the server
     const pub = await (await fetch(`${base}/api/store/courses/${course.id}`)).json();
-    assert.deepStrictEqual(pub.packages.map((p) => p.key), ['basic', 'standard', 'pro', 'elite']);
+    assert.deepStrictEqual(pub.packages.map((p) => p.name.toLowerCase()), ['basic', 'standard', 'pro', 'elite']);
     assert.strictEqual(pub.packages[0].price, course.price);
     assert.strictEqual(pub.packages[1].price, course.cert);
 

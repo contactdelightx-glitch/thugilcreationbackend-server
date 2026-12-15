@@ -41,7 +41,7 @@ const orderPaid = safe('orderPaid', async ({ customerId, orderId, total, items, 
 const coursePurchased = safe('coursePurchased', async ({ customerId, enrollmentId, courseId, packageKey, amount, paymentId }) => {
   const user = await customerOf(customerId);
   const e = (await pool.query('SELECT c.title, e.expires_at FROM enrollments e JOIN courses c ON c.id = e.course_id WHERE e.id = $1', [enrollmentId])).rows[0] || {};
-  const pack = packageKey ? packageKey[0].toUpperCase() + packageKey.slice(1) : '';
+  const pack = packageKey || '';
   const rows = [['Course', e.title || `#${courseId}`], ...(pack ? [['Package', pack]] : []), ['Amount paid', money(amount)], ['Access until', day(e.expires_at)], ['Enrolment', `#${enrollmentId}`], ['Payment id', paymentId]];
   if (user?.email) {
     await sendMail({

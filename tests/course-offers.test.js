@@ -61,7 +61,7 @@ test('course offers: set in the admin, shown on the course, charged at checkout 
     // the checkout charges the offer price and the enrolment records the discount
     userId = (await pool.query("INSERT INTO users (email, password_hash, full_name, phone) VALUES ('tmp-coffer@example.com', 'x', 'Tmp Coffer', '9000000000') RETURNING customer_id")).rows[0].customer_id;
     const auth = { ...json, Authorization: `Bearer ${signToken(userId)}` };
-    const basic = d.packages.find((p) => p.key === 'basic');
+    const basic = d.packages.find((p) => p.name === 'Basic');
     const co = await (await fetch(`${base}/api/store/courses/${course.id}/checkout`, { method: 'POST', headers: auth, body: JSON.stringify({ package: 'basic' }) })).json();
     assert.strictEqual(co.amount, basic.price * 100);
     const payment = 'pay_TMPCOFF1';

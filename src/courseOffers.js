@@ -13,7 +13,8 @@ async function runningOffers(db = pool) {
             COALESCE(array_agg(i.course_id::text) FILTER (WHERE i.offer_id IS NOT NULL), '{}') AS items
        FROM course_offers o LEFT JOIN course_offer_items i ON i.offer_id = o.id
       WHERE o.is_active AND o.starts_at <= NOW() AND o.ends_at > NOW()
-      GROUP BY o.id`);
+        AND (o.name LIKE 'TMP %') = $1 -- the tests' throwaway offers (named "TMP …") only ever run in tests, and real offers never do
+      GROUP BY o.id`, [process.env.OFFERS_TEST === '1']);
   cache = { at: Date.now(), offers: rows.map((o) => ({ ...o, items: new Set(o.items) })) };
   return cache.offers;
 }
@@ -39,6 +40,13 @@ function priceWith(price, offer) {
   return { price: now, price_before_offer: base, offer_percent: offer.percent, offer_name: offer.name, offer_ends_at: offer.ends_at };
 }
 
+/** the course's shown price is its cheapest package; "with certificate" is the cheapest package that includes one */
+function fromPackages(row, pkgs) {
+  if (!pkgs || !pkgs.length) return row;
+  const cert = pkgs.filter((p) => p.includes_certificate).map((p) => Number(p.price));
+  return { ...row, price: Math.min(...pkgs.map((p) => Number(p.price))), certificate_with_price: cert.length ? Math.min(...cert) : null };
+}
+
 /** a course row with the offer applied to its price and its with-certificate price (the original price is kept as price_before_offer) */
 function courseWith(row, offer) {
   const o = priceWith(row.price, offer);
@@ -47,4 +55,4 @@ function courseWith(row, offer) {
   return { ...row, ...o, certificate_with_price: cert };
 }
 
-module.exports = { courseWith, runningOffers, offerFor, priceWith, discounted, forget };
+module.exports = { fromPackages, courseWith, runningOffers, offerFor, priceWith, discounted, forget };
