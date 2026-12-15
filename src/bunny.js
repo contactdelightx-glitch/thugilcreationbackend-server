@@ -66,5 +66,53 @@ async function getStatus(videoId) {
   };
 }
 
+// ---------- signed playback links ----------
+// The library only plays for thugilcreation.com AND only for links that carry a short-lived token ("CDN token authentication").
+// A link copied out of the page stops working when its time is up, so it cannot be shared around. The token key is the
+// "Token authentication key" on the library's Security page (BUNNY_TOKEN_KEY). Nothing is changed on Bunny: links are only signed here.
+const tokenKey = () => process.env.BUNNY_TOKEN_KEY;
+const signTtl = () => Number(process.env.BUNNY_SIGN_SECONDS) || 6 * 3600; // how long a link works: long enough for a lesson
+const b64url = (buf) => Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+/** the token Bunny expects. `method`: sha256 (default), md5, or hmac (HS256-, "advanced") */
+function makeToken(method, key, signaturePath, expires, parameterData = '') {
+  const base = `${signaturePath}${expires}${parameterData}`;
+  if (method === 'hmac') return `HS256-${b64url(crypto.createHmac('sha256', key).update(base).digest())}`;
+  return b64url(crypto.createHash(method === 'md5' ? 'md5' : 'sha256').update(`${key}${base}`).digest());
+}
+
+/**
+ * Signs a link on the Bunny CDN for a few hours. A playlist (.m3u8) gets a "directory" token in its path, so the pieces the
+ * player loads from it (relative links) are covered too; any other file (a thumbnail) gets the token in its query.
+ * Links to anywhere else, or when no key is set, are returned unchanged.
+ */
+function signUrl(url, { seconds = signTtl(), method = process.env.BUNNY_TOKEN_METHOD || 'sha256', now = Date.now() } = {}) {
+  const key = tokenKey();
+  if (!url || !key || !cdn()) return url;
+  let u;
+  try { u = new URL(url); } catch { return url; }
+  if (u.host !== new URL(cdn()).host) return url;
+  const path = decodeURIComponent(unsignedPath(u.pathname));
+  const expires = Math.floor(now / 1000) + seconds;
+  if (/\.m3u8$/i.test(path)) {
+    const dir = path.slice(0, path.lastIndexOf('/') + 1);
+    const token = makeToken(method, key, dir, expires, `token_path=${dir}`);
+    return `${u.origin}/bcdn_token=${token}&expires=${expires}&token_path=${encodeURIComponent(dir)}${path}`;
+  }
+  return `${u.origin}${path}?token=${makeToken(method, key, path, expires)}&expires=${expires}`;
+}
+
+// the stored link without any signing in it (so a signed link the admin page sends back is never saved)
+const unsignedPath = (pathname) => pathname.replace(/^\/bcdn_token=[^/]*(?=\/)/, '');
+function unsignUrl(url) {
+  if (!url || !cdn()) return url;
+  let u;
+  try { u = new URL(url); } catch { return url; }
+  if (u.host !== new URL(cdn()).host) return url;
+  u.searchParams.delete('token'); u.searchParams.delete('expires'); u.searchParams.delete('token_path');
+  u.pathname = unsignedPath(u.pathname);
+  return u.toString();
+}
+
 // This module only ever creates a new video and reads its status. It never changes or deletes anything that exists on Bunny.
-module.exports = { isConfigured, createVideo, tusSignature, getStatus, BunnyError };
+module.exports = { isConfigured, createVideo, tusSignature, getStatus, signUrl, unsignUrl, makeToken, BunnyError };

@@ -1,6 +1,7 @@
 const { Router } = require('express');
 const crypto = require('crypto');
 const pool = require('../db');
+const bunny = require('../bunny');
 const notify = require('../notify');
 const s3 = require('../s3');
 const { requireUser } = require('../auth');
@@ -278,7 +279,7 @@ async function lessonsFor(courseId, enrollmentId) {
       title: x.title, description: x.description,
       videos: x.videos.map((v) => {
         const open = index.get(String(v.id)) <= openUpTo;
-        return { id: v.id, title: v.title, description: v.description, duration_seconds: v.duration_seconds || 0, locked: !open, done: done(v), watched_percent: watched(v), resume_seconds: open ? v.pos || 0 : 0, furthest_seconds: open ? v.max_pos || 0 : 0, url: open ? v.video_url : null, poster: open ? v.poster : null };
+        return { id: v.id, title: v.title, description: v.description, duration_seconds: v.duration_seconds || 0, locked: !open, done: done(v), watched_percent: watched(v), resume_seconds: open ? v.pos || 0 : 0, furthest_seconds: open ? v.max_pos || 0 : 0, url: open ? bunny.signUrl(v.video_url) : null, poster: open ? bunny.signUrl(v.poster) : null };
       }),
     })),
   };

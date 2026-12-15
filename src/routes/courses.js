@@ -115,7 +115,7 @@ router.get('/api/courses/:id', async (req, res) => {
     ]);
 
     const byId = new Map(sections.rows.map((s) => [String(s.id), { ...s, videos: [] }]));
-    for (const v of videos.rows) byId.get(String(v.section_id))?.videos.push(v);
+    for (const v of videos.rows) byId.get(String(v.section_id))?.videos.push({ ...v, thumbnail_url: bunny.signUrl(v.thumbnail_url) });
     res.json({
       course: header.rows[0],
       sections: [...byId.values()].map((s) => ({ ...s, duration_seconds: s.videos.reduce((n, v) => n + (v.duration_seconds || 0), 0) })),
@@ -164,7 +164,7 @@ router.get('/api/courses/:id/curriculum', async (req, res) => {
           WHERE s.course_id = $1 ORDER BY v.position, v.id`, [id]),
     ]);
     const bySection = new Map(sections.rows.map((s) => [String(s.id), { ...s, videos: [] }]));
-    for (const v of videos.rows) bySection.get(String(v.section_id))?.videos.push(v);
+    for (const v of videos.rows) bySection.get(String(v.section_id))?.videos.push({ ...v, thumbnail_url: bunny.signUrl(v.thumbnail_url) });
     res.json({ sections: [...bySection.values()] });
   } catch (err) {
     console.error('GET /api/courses/:id/curriculum failed:', err.message);
@@ -261,10 +261,10 @@ function validateCourse(b) {
         id: idOf(x), title: text(x && x.title),
         // a field that is not sent stays undefined, so editing a video never resets what it did not mention
         description: x && x.description !== undefined ? text(x.description) : undefined,
-        video_url: text(x && x.video_url),
+        video_url: bunny.unsignUrl(text(x && x.video_url)),
         // set when the admin uploaded the file to Bunny from the page (see /api/courses/videos/upload)
         bunny_video_id: text(x && x.bunny_video_id) || undefined,
-        thumbnail_url: text(x && x.thumbnail_url) || undefined,
+        thumbnail_url: bunny.unsignUrl(text(x && x.thumbnail_url)) || undefined,
         available_resolutions: Array.isArray(x && x.available_resolutions) ? x.available_resolutions.map((r) => String(r).trim()).filter(Boolean).slice(0, 12) : undefined,
         duration_seconds: !x || x.duration_seconds === undefined ? undefined : x.duration_seconds === null || x.duration_seconds === '' ? null : Number(x.duration_seconds),
         is_free_preview: x && x.is_free_preview !== undefined ? Boolean(x.is_free_preview) : undefined,
@@ -761,7 +761,7 @@ router.get('/api/courses/videos/:id/source', async (req, res) => {
     const v = (await pool.query('SELECT id, title, video_url, thumbnail_url, duration_seconds FROM course_videos WHERE id = $1', [id])).rows[0];
     if (!v || !v.video_url) return res.status(404).json({ error: 'This video has no link yet' });
     res.setHeader('Cache-Control', 'no-store');
-    res.json(v);
+    res.json({ ...v, video_url: bunny.signUrl(v.video_url), thumbnail_url: bunny.signUrl(v.thumbnail_url) });
   } catch (err) {
     console.error('GET /api/courses/videos/:id/source failed:', err.message);
     res.status(500).json({ error: 'Could not load the video' });

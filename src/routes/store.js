@@ -1,5 +1,6 @@
 const { Router } = require('express');
 const pool = require('../db');
+const bunny = require('../bunny');
 const s3 = require('../s3');
 const { packagesOf } = require('./learn');
 
@@ -210,7 +211,7 @@ router.get('/api/store/courses/:id', async (req, res) => {
     // Only that single link is ever sent; the links of every other lesson stay private.
     const inOrder = [...videos.rows].sort((a, b) => a.section_position - b.section_position || a.position - b.position);
     const demo = inOrder.find((v) => v.is_free_preview && v.video_url) || inOrder.find((v) => /^demo\b/i.test(String(v.title).trim()) && v.video_url);
-    const preview = demo ? { title: demo.title, url: demo.video_url, poster: demo.thumbnail_url || null, duration_seconds: demo.duration_seconds || 0 } : null;
+    const preview = demo ? { title: demo.title, url: bunny.signUrl(demo.video_url), poster: bunny.signUrl(demo.thumbnail_url) || null, duration_seconds: demo.duration_seconds || 0 } : null;
     const list = [...bySection.values()].map((s) => ({ ...s, duration_seconds: s.videos.reduce((n, v) => n + v.duration_seconds, 0) }));
     const rated = reviews.rows.filter((r) => r.rating);
     res.json({
