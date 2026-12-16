@@ -26,6 +26,7 @@ const designRequestRoutes = require('./routes/designRequests');
 const designOfferRoutes = require('./routes/designOffers');
 const courseOfferRoutes = require('./routes/courseOffers');
 const coursePackageRoutes = require('./routes/coursePackages');
+const thumbRoutes = require('./routes/thumbs');
 
 const app = express();
 
@@ -65,6 +66,13 @@ if (corsOrigins.includes('*')) app.use(cors());
 else if (corsOrigins.length) app.use(cors({ origin: corsOrigins }));
 
 app.use(razorpayWebhookRoutes); // before express.json(): it needs the raw body to check Razorpay's signature
+// Public shop pages are the same for everyone: let the browser keep them for 30 seconds (and show the old copy for a couple
+// of minutes while it fetches a fresh one), so moving between pages and coming back is instant.
+const PUBLIC_READS = /^\/api\/store\/(categories|designs|courses|courses\/summary|courses\/\d+|offers|course-offers)$/;
+app.use((req, res, next) => {
+  if (req.method === 'GET' && PUBLIC_READS.test(req.path)) res.set('Cache-Control', 'public, max-age=30, stale-while-revalidate=120');
+  next();
+});
 app.use(express.json());
 // The API documentation lists every route, so on a public server set DISABLE_DOCS=1 to hide it.
 if (process.env.DISABLE_DOCS !== '1') {
@@ -93,5 +101,6 @@ app.use(designRequestRoutes);
 app.use(designOfferRoutes);
 app.use(courseOfferRoutes);
 app.use(coursePackageRoutes);
+app.use(thumbRoutes);
 
 module.exports = app;
