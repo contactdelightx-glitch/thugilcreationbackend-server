@@ -4,7 +4,7 @@ const bunny = require('../bunny');
 const s3 = require('../s3');
 const { packagesOf, packageRows } = require('./learn');
 const courseOffers = require('../courseOffers');
-const { withCdn } = require('../cdn');
+const { withCdn, courseThumbUrl } = require('../cdn');
 const offers = require('../offers');
 
 const router = Router();
@@ -165,7 +165,7 @@ router.get('/api/store/courses', async (req, res) => {
     const running = await courseOffers.runningOffers();
     const pk = (await pool.query('SELECT course_id, price::float AS price, includes_certificate FROM course_packages WHERE is_active')).rows;
     const pkOf = (id) => pk.filter((p) => String(p.course_id) === String(id));
-    res.json({ data: await Promise.all(rows.map(async (r) => ({ ...courseOffers.courseWith(courseOffers.fromPackages(r, pkOf(r.id)), courseOffers.offerFor(running, r.id)), thumbnail_url: await s3.freshUrl(r.thumbnail_url) }))) });
+    res.json({ data: await Promise.all(rows.map(async (r) => ({ ...courseOffers.courseWith(courseOffers.fromPackages(r, pkOf(r.id)), courseOffers.offerFor(running, r.id)), thumbnail_url: courseThumbUrl(r.thumbnail_url) || await s3.freshUrl(r.thumbnail_url) }))) });
   } catch (err) {
     console.error('GET /api/store/courses failed:', err.message);
     res.status(500).json({ error: 'Failed to fetch courses' });
@@ -226,7 +226,7 @@ router.get('/api/store/courses/:id', async (req, res) => {
     res.json({
       course: {
         ...courseOffers.courseWith(courseOffers.fromPackages(head.rows[0], pkgRows), offer),
-        thumbnail_url: await s3.freshUrl(head.rows[0].thumbnail_url),
+        thumbnail_url: courseThumbUrl(head.rows[0].thumbnail_url) || await s3.freshUrl(head.rows[0].thumbnail_url),
         sections: list.length,
         videos: list.reduce((n, s) => n + s.videos.length, 0),
         duration_seconds: list.reduce((n, s) => n + s.duration_seconds, 0),

@@ -8,6 +8,7 @@ const { requireUser } = require('../auth');
 const { razorpayKeys, razorpayCreateOrder } = require('../razorpay');
 const { certificatePdf } = require('../certificatePdf');
 const courseOffers = require('../courseOffers');
+const { courseThumbUrl } = require('../cdn');
 
 const router = Router();
 
@@ -244,7 +245,7 @@ router.get('/api/store/learn', requireUser, async (req, res) => {
          FROM enrollments e JOIN courses c ON c.id = e.course_id
         WHERE e.customer_id = $1 AND e.payment_status = 'completed' AND e.is_active AND (e.expires_at IS NULL OR e.expires_at > NOW())
         ORDER BY e.course_id, e.enrolled_at DESC`, [req.customerId]);
-    res.json({ data: await Promise.all(rows.map(async (r) => ({ ...r, thumbnail_url: await s3.freshUrl(r.thumbnail_url) }))) });
+    res.json({ data: await Promise.all(rows.map(async (r) => ({ ...r, thumbnail_url: courseThumbUrl(r.thumbnail_url) || await s3.freshUrl(r.thumbnail_url) }))) });
   } catch (err) {
     console.error('GET /api/store/learn failed:', err.message);
     res.status(500).json({ error: 'Failed to load your courses' });
