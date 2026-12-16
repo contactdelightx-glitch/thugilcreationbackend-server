@@ -4,6 +4,7 @@ const bunny = require('../bunny');
 const s3 = require('../s3');
 const { packagesOf, packageRows } = require('./learn');
 const courseOffers = require('../courseOffers');
+const { withCdn } = require('../cdn');
 const offers = require('../offers');
 
 const router = Router();
@@ -104,7 +105,7 @@ router.get('/api/store/designs', async (req, res) => {
       [...params, limit, offset]
     );
     const running = await offers.runningOffers();
-    res.json({ data: rows.map((r) => offers.withOffer(r, running)), total, offset, limit, hasMore: offset + rows.length < total });
+    res.json({ data: rows.map((r) => withCdn(offers.withOffer(r, running))), total, offset, limit, hasMore: offset + rows.length < total });
   } catch (err) {
     console.error('GET /api/store/designs failed:', err.message);
     res.status(500).json({ error: 'Failed to fetch designs' });

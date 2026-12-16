@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { isOurPicture, cdnUrl } = require('../cdn');
 
 const router = Router();
 const DIR = process.env.THUMB_DIR || path.join(os.tmpdir(), 'thugil-thumbs');
@@ -10,20 +11,13 @@ const WIDTHS = [240, 480, 800, 1200];
 const MAX_SOURCE = 30 * 1024 * 1024;
 let jimp; // loaded on first use: it is only needed when a picture is first resized
 
-// Only pictures from our own bucket (under images/) are resized, so this can't be used to fetch other sites.
-function allowed(raw) {
-  try {
-    const u = new URL(raw);
-    const { AWS_BUCKET_NAME, AWS_REGION } = process.env;
-    if (u.protocol !== 'https:' || u.hostname !== `${AWS_BUCKET_NAME}.s3.${AWS_REGION}.amazonaws.com`) return false;
-    return /^\/images(%2F|\/)[^?#]+$/i.test(u.pathname);
-  } catch { return false; }
-}
+// Only pictures from our own bucket (or its CloudFront address) are resized, so this can't be used to fetch other sites.
+const allowed = isOurPicture;
 
 const inflight = new Map(); // one resize per picture at a time
 
 async function make(src, width, file) {
-  const res = await fetch(src, { signal: AbortSignal.timeout(20000) });
+  const res = await fetch(cdnUrl(src), { signal: AbortSignal.timeout(20000) });
   if (!res.ok) throw new Error(`source ${res.status}`);
   const len = Number(res.headers.get('content-length') || 0);
   if (len > MAX_SOURCE) throw new Error('source too large');
@@ -58,7 +52,7 @@ router.get('/api/store/thumb.jpg', async (req, res) => {
   const src = String(req.query.u || '');
   const width = Number(req.query.w) || 480;
   if (!allowed(src) || !WIDTHS.includes(width)) return res.status(400).json({ error: 'Not a picture we can resize' });
-  const file = path.join(DIR, `${crypto.createHash('sha1').update(`${width}|${src}`).digest('hex')}.jpg`);
+  const file = path.join(DIR, `${crypto.createHash('sha1').update(`${width}|${new URL(src).pathname}`).digest('hex')}.jpg`);
   res.set('Cache-Control', 'public, max-age=31536000, immutable');
   res.set('Cross-Origin-Resource-Policy', 'cross-origin');
   try {
