@@ -1360,9 +1360,19 @@ test('course enrolment: pay for a package, get access to the lessons, others are
     const mine = await (await fetch(`${base}/api/store/enrollments/${enrollmentId}`, { headers: A })).json();
     assert.deepStrictEqual([mine.package, mine.amount, mine.course_id], ['Pro', pub.packages[2].price, String(course.id)]);
     assert.strictEqual((await fetch(`${base}/api/store/enrollments/${enrollmentId}`, { headers: O })).status, 404, 'not someone else\'s enrolment');
-    const learn = await fetch(`${base}/api/store/learn/${course.id}`, { headers: A });
-    assert.strictEqual(learn.status, 200);
-    const body = await learn.json();
+    // the free "Demo" video is for visitors on the course page: it is not one of the student's lessons
+    const firstSection = (await pool.query('SELECT id FROM course_sections WHERE course_id = $1 ORDER BY position, id LIMIT 1', [course.id])).rows[0];
+    const demoRow = (await pool.query(`INSERT INTO course_videos (section_id, title, position, duration_seconds, video_url) VALUES ($1, 'Demo', 9999, 60, 'https://example.com/demo/playlist.m3u8') RETURNING id`, [firstSection.id])).rows[0];
+    let learn;
+    let body;
+    try {
+      learn = await fetch(`${base}/api/store/learn/${course.id}`, { headers: A });
+      assert.strictEqual(learn.status, 200);
+      body = await learn.json();
+    } finally {
+      await pool.query('DELETE FROM course_videos WHERE id = $1', [demoRow.id]); // never leave it in the real course
+    }
+    assert.ok(!body.sections.flatMap((x) => x.videos).some((v) => /^demo\b/i.test(v.title) && v.id === String(demoRow.id)), 'the Demo video is not listed in the lessons');
     assert.ok(body.sections.length > 0 && body.sections[0].videos[0].url, 'the enrolled student gets the lessons with their video links');
     // the course's software, with download links, is for enrolled students only
     assert.ok(Array.isArray(body.software) && body.software.length > 0 && body.software.every((x) => x.name && x.download_url), 'the student gets the software with its download links');
@@ -1376,14 +1386,13 @@ test('course enrolment: pay for a package, get access to the lessons, others are
     const postProgress = (vid, pos, h = A) => fetch(`${base}/api/store/learn/${course.id}/progress`, { method: 'POST', headers: h, body: JSON.stringify({ video_id: Number(vid), position_seconds: pos, duration_seconds: 100 }) });
     assert.strictEqual((await postProgress(flat[1].id, 50)).status, 403, 'a locked lesson cannot be marked watched');
     assert.strictEqual((await postProgress(flat[0].id, 50, O)).status, 403, 'not enrolled');
-    const dur0 = flat[0].duration_seconds;
+    const dur0 = flat[0].duration_seconds || 100; // the request carries 100 when the lesson's length is not stored
     const first = await (await postProgress(flat[0].id, dur0)).json();   // claiming the whole video at once
-    assert.ok(first.watched_percent < 60 && first.done === false, 'jumping straight to the end earns nothing: playback has to take time');
-    await pool.query("UPDATE enrollment_video_progress SET last_played_at = NOW() - INTERVAL '200 seconds' WHERE enrollment_id = $1", [enrollmentId]);
-    const second = await (await postProgress(flat[0].id, Math.ceil(dur0 * 0.65))).json();
-    assert.strictEqual(second.done, true, '65% watched over enough time completes the lesson');
-    assert.strictEqual(second.next_unlocked, true);
-    assert.deepStrictEqual([second.progress.completed, second.progress.percent], [1, Math.round(100 / flat.length)]);
+    assert.ok(first.done === true && first.watched_percent === 100 && first.next_unlocked === true, 'reaching the end of the video (even by dragging to it) completes the lesson');
+    // a position in the middle still has to be earned by playing time
+    const mid = await (await postProgress(flat[1].id, Math.ceil(dur0 * 0.5))).json();
+    assert.ok(mid.watched_percent < 60 && mid.done === false, 'jumping to the middle of the next lesson earns nothing');
+    assert.deepStrictEqual([first.progress.completed, first.progress.percent], [1, Math.round(100 / flat.length)]);
     const reopened = (await (await fetch(`${base}/api/store/learn/${course.id}`, { headers: A })).json()).sections.flatMap((s) => s.videos);
     assert.ok(reopened[0].done && reopened[1].locked === false && reopened[1].url && reopened[2].locked === true);
     assert.strictEqual((await pool.query('SELECT progress_percentage FROM enrollments WHERE id = $1', [enrollmentId])).rows[0].progress_percentage, Math.round(100 / flat.length), 'the admin figure follows');

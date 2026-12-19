@@ -255,6 +255,7 @@ router.get('/api/store/learn', requireUser, async (req, res) => {
 // ---------- progress ----------
 // A lesson counts as watched once the student has played 60% of it; only then does the next lesson open.
 const WATCHED_AT = 0.6;
+const END_AT = 0.95; // a position this far into a lesson means the student reached its end
 const CERTIFICATE_AT = 80; // % of the course that has to be finished before a certificate can be requested
 
 /** the lessons of a course in the order they are taught, each with the student's progress and whether it is open yet */
@@ -267,7 +268,9 @@ async function lessonsFor(courseId, enrollmentId) {
          FROM course_videos v
          JOIN course_sections s ON s.id = v.section_id
          LEFT JOIN enrollment_video_progress p ON p.video_id = v.id AND p.enrollment_id = $2
-        WHERE s.course_id = $1 AND v.video_url IS NOT NULL AND v.video_url <> '' ORDER BY v.position, v.id`, [courseId, enrollmentId]),
+        WHERE s.course_id = $1 AND v.video_url IS NOT NULL AND v.video_url <> ''
+          AND v.title !~* '^[[:space:]]*demo([^[:alnum:]_]|$)' -- the free demo is for visitors on the course page, not part of the lessons
+        ORDER BY v.position, v.id`, [courseId, enrollmentId]),
   ]);
   const bySection = new Map(sections.rows.map((x) => [String(x.id), { title: x.title, description: x.description, videos: [] }]));
   for (const v of videos.rows) bySection.get(String(v.section_id))?.videos.push(v);
@@ -368,8 +371,10 @@ router.post('/api/store/learn/:courseId/progress', requireUser, async (req, res)
     const gap = prev && prev.last_played_at ? (Date.now() - new Date(prev.last_played_at).getTime()) / 1000 : 0;
     const allowedMax = prev ? prev.m + gap * 2.5 + 15 : 30;
     const pos = Math.min(position, duration);
-    const furthest = Math.max(prev ? prev.m : 0, Math.min(pos, allowedMax));
-    const completed = Boolean(v.is_completed) || furthest / duration >= WATCHED_AT;
+    // reaching the end of the video (playing it out or dragging to the end) counts the lesson as watched
+    const atEnd = pos / duration >= END_AT;
+    const furthest = atEnd ? duration : Math.max(prev ? prev.m : 0, Math.min(pos, allowedMax));
+    const completed = Boolean(v.is_completed) || atEnd || furthest / duration >= WATCHED_AT;
     await pool.query(
       `INSERT INTO enrollment_video_progress (enrollment_id, video_id, duration_seconds, position_seconds, max_position_seconds, last_played_at, is_completed)
        VALUES ($1, $2, $3, $4, $5, NOW(), $6)
