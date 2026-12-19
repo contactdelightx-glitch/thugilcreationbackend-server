@@ -17,6 +17,7 @@
     "check:bunny": "node src/scripts/check-bunny-token.js",
     "seed:doubts": "node src/scripts/seed-sample-doubts.js",
     "dev": "node --watch src/server.js",
+    "make:thumbs": "node src/scripts/make-thumbs.js",
     "test": "OFFERS_TEST=1 node --test tests/*.test.js"
   },
   "dependencies": {

@@ -1,5 +1,6 @@
 require('dotenv').config({ quiet: true });
-const { S3Client, ListObjectsV2Command, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
+const { S3Client, ListObjectsV2Command, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, HeadObjectCommand } = require('@aws-sdk/client-s3');
+const thumbs = require('./thumbs');
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 
 const { AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_BUCKET_NAME, AWS_REGION } = process.env;
@@ -49,7 +50,7 @@ async function fetchAll() {
     );
     for (const o of r.Contents || []) {
       if (o.Key.endsWith('/') || !isImage(o.Key)) continue;
-      if (o.Key.startsWith(`${PREFIX}${COURSE_THUMBNAIL_FOLDER}/`)) continue;
+      if (o.Key.startsWith(`${PREFIX}${COURSE_THUMBNAIL_FOLDER}/`) || o.Key.startsWith(`${PREFIX}${thumbs.FOLDER}/`)) continue;
       items.push({
         key: o.Key,
         name: displayName(o.Key),
@@ -103,7 +104,44 @@ async function uploadImage({ originalname, buffer }, folder = '') {
   );
   version += 1;
   cache.at = 0; // the next list waits for a fresh listing that includes the new file
+  if (!folder) saveThumbs(key, buffer).catch((e) => console.error('Thumbnail for', key, 'failed:', e.message)); // in the background: the upload does not wait
   return { key, name: `${base}.${ext}`, size: buffer.length, url: urlFor(key) };
+}
+
+/**
+ * Reads a file by its address like fetch() does, but one of our own bucket's files is read with the server's S3 login, so
+ * downloads keep working when the bucket is no longer open to the public. Other addresses are fetched normally.
+ * @returns { ok, status, headers: { get }, arrayBuffer() }
+ */
+async function fetchFile(url) {
+  let u;
+  try { u = new URL(url); } catch { return fetch(url); }
+  if (!client || u.hostname !== `${AWS_BUCKET_NAME}.s3.${AWS_REGION}.amazonaws.com`) return fetch(url);
+  try {
+    const r = await client.send(new GetObjectCommand({ Bucket: AWS_BUCKET_NAME, Key: decodeURIComponent(u.pathname.slice(1)) }));
+    const bytes = await r.Body.transformToByteArray();
+    return { ok: true, status: 200, headers: { get: (h) => (h.toLowerCase() === 'content-type' ? r.ContentType || null : null) }, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
+  } catch (err) {
+    console.error('S3 read failed for', u.pathname, err.name);
+    return { ok: false, status: err.$metadata?.httpStatusCode || 502, headers: { get: () => null }, arrayBuffer: async () => new ArrayBuffer(0) };
+  }
+}
+
+/** makes and saves the small copies of one design picture (skipping any that already exist unless `force`) */
+async function saveThumbs(key, buffer, { force = false } = {}) {
+  let made = 0;
+  for (const width of thumbs.WIDTHS) {
+    const tk = thumbs.thumbKey(key, width);
+    if (!tk) continue;
+    if (!force) {
+      const have = await client.send(new HeadObjectCommand({ Bucket: AWS_BUCKET_NAME, Key: tk })).then(() => true, () => false);
+      if (have) continue;
+    }
+    const body = await thumbs.makeThumb(buffer, width);
+    await client.send(new PutObjectCommand({ Bucket: AWS_BUCKET_NAME, Key: tk, Body: body, ContentType: 'image/jpeg', CacheControl: 'public, max-age=31536000, immutable' }));
+    made += 1;
+  }
+  return made;
 }
 
 /**
@@ -150,4 +188,4 @@ async function deletePrivate(ref) {
 
 module.exports = {
   putPrivate, getPrivate, deletePrivate,
-  freshUrl, configured, listImages, uploadImage, isImage, warm, CONTENT_TYPES, COURSE_THUMBNAIL_FOLDER };
+  freshUrl, fetchFile, saveThumbs, configured, listImages, uploadImage, isImage, warm, CONTENT_TYPES, COURSE_THUMBNAIL_FOLDER };

@@ -50,14 +50,4 @@ function courseThumbUrl(url) {
   } catch { return null; }
 }
 
-/** is this one of our pictures, on the bucket or on the CDN? (the bucket's images/ folder only) */
-function isOurPicture(raw) {
-  try {
-    const u = new URL(raw);
-    const base = configured();
-    const hostOk = u.hostname === s3Host() || (base && u.host === new URL(base).host);
-    return u.protocol === 'https:' && Boolean(hostOk) && /^\/images(%2F|\/)[^?#]+$/i.test(u.pathname);
-  } catch { return false; }
-}
-
-module.exports = { cdnUrl, withCdn, courseThumbUrl, isOurPicture, cdnBase, configured };
+module.exports = { cdnUrl, withCdn, courseThumbUrl, cdnBase, configured };

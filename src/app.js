@@ -26,7 +26,6 @@ const designRequestRoutes = require('./routes/designRequests');
 const designOfferRoutes = require('./routes/designOffers');
 const courseOfferRoutes = require('./routes/courseOffers');
 const coursePackageRoutes = require('./routes/coursePackages');
-const thumbRoutes = require('./routes/thumbs');
 
 const app = express();
 
@@ -74,8 +73,10 @@ app.use((req, res, next) => {
   next();
 });
 app.use(express.json());
-// The API documentation lists every route, so on a public server set DISABLE_DOCS=1 to hide it.
-if (process.env.DISABLE_DOCS !== '1') {
+// The API documentation lists every route, so it is off on a production server. Set ENABLE_DOCS=1 to show it there,
+// or DISABLE_DOCS=1 to hide it anywhere else.
+const docsOn = process.env.DISABLE_DOCS === '1' ? false : (process.env.NODE_ENV === 'production' ? process.env.ENABLE_DOCS === '1' : true);
+if (docsOn) {
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
   app.get('/openapi.json', (req, res) => res.json(swaggerSpec));
 }
@@ -101,6 +102,5 @@ app.use(designRequestRoutes);
 app.use(designOfferRoutes);
 app.use(courseOfferRoutes);
 app.use(coursePackageRoutes);
-app.use(thumbRoutes);
 
 module.exports = app;

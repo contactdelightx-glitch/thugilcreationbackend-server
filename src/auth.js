@@ -41,4 +41,31 @@ function requireUser(req, res, next) {
   next();
 }
 
-module.exports = { signToken, verifyToken, requireUser };
+// Password-reset links. The link is signed with the account's current password hash, so it stops working the moment the
+// password changes (it can be used once) and after 30 minutes. Nothing is stored in the database.
+const RESET_MINUTES = 30;
+const resetSig = (payload, passwordHash) => sign(`reset.${payload}.${passwordHash}`);
+
+function resetToken(customerId, passwordHash) {
+  const payload = Buffer.from(`${customerId}.${Math.floor(Date.now() / 1000) + RESET_MINUTES * 60}`).toString('base64url');
+  return `${payload}.${resetSig(payload, passwordHash)}`;
+}
+
+/** @returns the customer id the link was made for (still to be checked against the account), or null */
+function resetTokenOwner(token) {
+  const [payload] = String(token || '').split('.');
+  try {
+    const [id, exp] = Buffer.from(payload || '', 'base64url').toString().split('.');
+    return id && Number(exp) > Math.floor(Date.now() / 1000) ? id : null;
+  } catch { return null; }
+}
+
+function resetTokenValid(token, passwordHash) {
+  const [payload, given] = String(token || '').split('.');
+  if (!payload || !given || !resetTokenOwner(token)) return false;
+  const expected = Buffer.from(resetSig(payload, passwordHash));
+  const got = Buffer.from(given);
+  return expected.length === got.length && crypto.timingSafeEqual(expected, got);
+}
+
+module.exports = { signToken, verifyToken, requireUser, resetToken, resetTokenOwner, resetTokenValid, RESET_MINUTES };

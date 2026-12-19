@@ -2,6 +2,7 @@ const { Router } = require('express');
 const crypto = require('crypto');
 const pool = require('../db');
 const notify = require('../notify');
+const s3 = require('../s3');
 const { requireUser } = require('../auth');
 const { zipSync } = require('fflate');
 const { razorpayKeys, razorpayCreateOrder } = require('../razorpay');
@@ -269,7 +270,7 @@ router.get('/api/store/purchases/:itemId/download', requireUser, async (req, res
     const extOf = (u) => (new URL(u).pathname.match(/\.([a-z0-9]{2,5})$/i) || [, 'bmp'])[1].toLowerCase();
     res.setHeader('Cache-Control', 'private, no-store');
     if (item.original_files.length === 1) {
-      const file = await fetch(item.original_files[0]);
+      const file = await s3.fetchFile(item.original_files[0]);
       if (!file.ok) return res.status(502).json({ error: 'The design file could not be fetched. Please try again.' });
       res.setHeader('Content-Type', file.headers.get('content-type') || 'application/octet-stream');
       res.setHeader('Content-Disposition', `attachment; filename="${safe}.${extOf(item.original_files[0])}"`);
@@ -278,7 +279,7 @@ router.get('/api/store/purchases/:itemId/download', requireUser, async (req, res
     // several files: one zip, the files numbered in order
     const entries = {};
     for (const [n, url] of item.original_files.entries()) {
-      const file = await fetch(url);
+      const file = await s3.fetchFile(url);
       if (!file.ok) return res.status(502).json({ error: 'A design file could not be fetched. Please try again.' });
       entries[`${safe}-${n + 1}.${extOf(url)}`] = new Uint8Array(await file.arrayBuffer());
     }

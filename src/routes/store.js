@@ -267,7 +267,7 @@ router.get('/api/store/free/:id/download', async (req, res) => {
     )).rows[0];
     if (!row) return res.status(404).json({ error: 'Not found' });
     const url = String(row.original_image_url || row.image_url || '').trim().split(/\s+/)[0];
-    const file = await fetch(url);
+    const file = await s3.fetchFile(url);
     if (!file.ok) return res.status(502).json({ error: 'The file could not be fetched. Please try again.' });
     const ext = (new URL(url).pathname.match(/\.([a-z0-9]{2,5})$/i) || [, 'bmp'])[1].toLowerCase();
     res.setHeader('Content-Type', file.headers.get('content-type') || 'application/octet-stream');
