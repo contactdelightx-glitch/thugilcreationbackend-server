@@ -27,6 +27,7 @@ function verifyToken(token) {
   if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) return null;
   try {
     const { sub, exp } = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
+    if (String(sub).startsWith('admin:')) return null; // an admin token is not a shopper login
     return exp > Math.floor(Date.now() / 1000) ? sub : null;
   } catch { return null; }
 }
@@ -39,6 +40,29 @@ function requireUser(req, res, next) {
   if (!id) return res.status(401).json({ error: 'Please log in to continue' });
   req.customerId = id;
   next();
+}
+
+// Admin logins: the same kind of token, but its subject is "admin:<id>" so it can never be used as a shopper login (and the
+// other way round). It lasts 12 hours.
+const ADMIN_TTL_SECONDS = 12 * 60 * 60;
+function signAdminToken(adminId, role) {
+  const head = b64({ alg: 'HS256', typ: 'JWT' });
+  const body = b64({ sub: `admin:${adminId}`, role, exp: Math.floor(Date.now() / 1000) + ADMIN_TTL_SECONDS });
+  return `${head}.${body}.${sign(`${head}.${body}`)}`;
+}
+
+/** @returns { id, role } for a valid, unexpired admin token, otherwise null */
+function verifyAdminToken(token) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const expected = Buffer.from(sign(`${parts[0]}.${parts[1]}`));
+    const given = Buffer.from(parts[2]);
+    if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) return null;
+    const { sub, role, exp } = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
+    if (!String(sub).startsWith('admin:') || !(exp > Math.floor(Date.now() / 1000))) return null;
+    return { id: String(sub).slice(6), role };
+  } catch { return null; }
 }
 
 // Password-reset links. The link is signed with the account's current password hash, so it stops working the moment the
@@ -68,4 +92,4 @@ function resetTokenValid(token, passwordHash) {
   return expected.length === got.length && crypto.timingSafeEqual(expected, got);
 }
 
-module.exports = { signToken, verifyToken, requireUser, resetToken, resetTokenOwner, resetTokenValid, RESET_MINUTES };
+module.exports = { signToken, verifyToken, signAdminToken, verifyAdminToken, requireUser, resetToken, resetTokenOwner, resetTokenValid, RESET_MINUTES };

@@ -26,6 +26,8 @@ const designRequestRoutes = require('./routes/designRequests');
 const designOfferRoutes = require('./routes/designOffers');
 const courseOfferRoutes = require('./routes/courseOffers');
 const coursePackageRoutes = require('./routes/coursePackages');
+const adminAuthRoutes = require('./routes/adminAuth');
+const { adminGate } = require('./adminGate');
 
 const app = express();
 
@@ -80,7 +82,11 @@ if (docsOn) {
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
   app.get('/openapi.json', (req, res) => res.json(swaggerSpec));
 }
+// Every admin route needs an admin login (the shop's /api/store and /api/auth stay open; see adminGate.js).
+// A closed-door answer is the same 401 for every address, so nothing about the routes is revealed.
+app.use('/api', adminGate);
 app.use(healthRoutes);
+app.use(adminAuthRoutes);
 app.use(userRoutes);
 app.use(designRoutes);
 app.use(imageRoutes);

@@ -18,7 +18,8 @@
     "seed:doubts": "node src/scripts/seed-sample-doubts.js",
     "dev": "node --watch src/server.js",
     "make:thumbs": "node src/scripts/make-thumbs.js",
-    "test": "OFFERS_TEST=1 node --test tests/*.test.js"
+    "test": "OFFERS_TEST=1 node --test tests/*.test.js",
+    "admin:create": "node src/scripts/create-admin.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1169.0",
