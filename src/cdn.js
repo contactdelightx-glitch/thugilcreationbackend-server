@@ -37,8 +37,8 @@ function cdnUrl(url) {
   } catch { return url; }
 }
 
-/** a design row with its picture addresses on the CDN */
-const withCdn = (row) => (cdnBase() ? { ...row, image_url: cdnUrl(row.image_url), images: Array.isArray(row.images) ? row.images.map(cdnUrl) : row.images } : row);
+/** a design row as stored: design pictures are served from their own S3 address (the design CDN is switched off in AWS) */
+const withCdn = (row) => row;
 
 /** a course thumbnail's CloudFront address (the signed S3 link's query is dropped: the CDN serves it without), or null */
 function courseThumbUrl(url) {
