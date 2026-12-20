@@ -27,7 +27,7 @@ function verifyToken(token) {
   if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) return null;
   try {
     const { sub, exp } = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
-    if (String(sub).startsWith('admin:')) return null; // an admin token is not a shopper login
+    if (String(sub).includes(':')) return null; // an admin or tenant token is not a shopper login
     return exp > Math.floor(Date.now() / 1000) ? sub : null;
   } catch { return null; }
 }
@@ -65,6 +65,27 @@ function verifyAdminToken(token) {
   } catch { return null; }
 }
 
+// Tenant logins (a client's own admin page): subject "tenant:<designer id>", 12 hours, never usable as an admin or shopper token.
+function signTenantToken(designerId) {
+  const head = b64({ alg: 'HS256', typ: 'JWT' });
+  const body = b64({ sub: `tenant:${designerId}`, exp: Math.floor(Date.now() / 1000) + ADMIN_TTL_SECONDS });
+  return `${head}.${body}.${sign(`${head}.${body}`)}`;
+}
+
+/** @returns the designer id (string) for a valid, unexpired tenant token, otherwise null */
+function verifyTenantToken(token) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const expected = Buffer.from(sign(`${parts[0]}.${parts[1]}`));
+    const given = Buffer.from(parts[2]);
+    if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) return null;
+    const { sub, exp } = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
+    if (!String(sub).startsWith('tenant:') || !(exp > Math.floor(Date.now() / 1000))) return null;
+    return String(sub).slice(7);
+  } catch { return null; }
+}
+
 // Password-reset links. The link is signed with the account's current password hash, so it stops working the moment the
 // password changes (it can be used once) and after 30 minutes. Nothing is stored in the database.
 const RESET_MINUTES = 30;
@@ -92,4 +113,4 @@ function resetTokenValid(token, passwordHash) {
   return expected.length === got.length && crypto.timingSafeEqual(expected, got);
 }
 
-module.exports = { signToken, verifyToken, signAdminToken, verifyAdminToken, requireUser, resetToken, resetTokenOwner, resetTokenValid, RESET_MINUTES };
+module.exports = { signToken, verifyToken, signAdminToken, verifyAdminToken, signTenantToken, verifyTenantToken, requireUser, resetToken, resetTokenOwner, resetTokenValid, RESET_MINUTES };

@@ -1,7 +1,8 @@
 const { Router } = require('express');
 const bcrypt = require('bcryptjs');
 const pool = require('../db');
-const { signAdminToken, verifyAdminToken } = require('../auth');
+const { signAdminToken, verifyAdminToken, signTenantToken, verifyTenantToken } = require('../auth');
+const { loadTenant } = require('../tenantAuth');
 
 const router = Router();
 
@@ -37,11 +38,19 @@ router.post('/api/admin/auth/login', async (req, res) => {
   try {
     const { rows } = await pool.query('SELECT id, email, full_name, password_hash, role, status FROM admins WHERE LOWER(email) = $1', [email]);
     const a = rows[0];
-    const ok = await bcrypt.compare(password, a ? a.password_hash : DUMMY_HASH);
-    if (!a || !ok || a.status !== 'active') { tries.set(key, [...recent(key), Date.now()]); return res.status(401).json({ error: 'Wrong email or password' }); }
+    if (a) {
+      const ok = await bcrypt.compare(password, a.password_hash);
+      if (!ok || a.status !== 'active') { tries.set(key, [...recent(key), Date.now()]); return res.status(401).json({ error: 'Wrong email or password' }); }
+      tries.delete(key);
+      await pool.query('UPDATE admins SET last_login_at = NOW() WHERE id = $1', [a.id]);
+      return res.json({ token: signAdminToken(a.id, a.role), admin: { email: a.email, name: a.full_name, role: a.role } });
+    }
+    // not an admin: a client (tenant) with a password set by the super admin
+    const t = (await pool.query("SELECT id, email, password_hash, status FROM designers WHERE LOWER(email) = $1 AND type = 'tenant'", [email])).rows[0];
+    const ok = await bcrypt.compare(password, t && t.password_hash ? t.password_hash : DUMMY_HASH);
+    if (!t || !t.password_hash || !ok || t.status !== 'active') { tries.set(key, [...recent(key), Date.now()]); return res.status(401).json({ error: 'Wrong email or password' }); }
     tries.delete(key);
-    await pool.query('UPDATE admins SET last_login_at = NOW() WHERE id = $1', [a.id]);
-    res.json({ token: signAdminToken(a.id, a.role), admin: { email: a.email, name: a.full_name, role: a.role } });
+    res.json({ token: signTenantToken(t.id), admin: { email: t.email, name: null, role: 'tenant' } });
   } catch (err) {
     console.error('POST /api/admin/auth/login failed:', err.message);
     res.status(500).json({ error: 'Could not log in. Please try again.' });
@@ -60,12 +69,19 @@ router.post('/api/admin/auth/login', async (req, res) => {
  *       401: { description: Not logged in }
  */
 router.get('/api/admin/auth/me', async (req, res) => {
-  const t = verifyAdminToken((req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
-  if (!t) return res.status(401).json({ error: 'Admin login required' });
+  const bearer = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   try {
-    const { rows } = await pool.query('SELECT email, full_name, role, status FROM admins WHERE id = $1', [t.id]);
-    if (!rows[0] || rows[0].status !== 'active') return res.status(401).json({ error: 'Admin login required' });
-    res.json({ admin: { email: rows[0].email, name: rows[0].full_name, role: rows[0].role } });
+    const t = verifyAdminToken(bearer);
+    if (t) {
+      const { rows } = await pool.query('SELECT email, full_name, role, status FROM admins WHERE id = $1', [t.id]);
+      if (!rows[0] || rows[0].status !== 'active') return res.status(401).json({ error: 'Admin login required' });
+      return res.json({ admin: { email: rows[0].email, name: rows[0].full_name, role: rows[0].role } });
+    }
+    if (verifyTenantToken(bearer)) {
+      const tenant = await loadTenant(bearer);
+      if (tenant) return res.json({ admin: { email: tenant.email, name: null, role: 'tenant' } });
+    }
+    res.status(401).json({ error: 'Admin login required' });
   } catch (err) {
     console.error('GET /api/admin/auth/me failed:', err.message);
     res.status(500).json({ error: 'Failed to load your account' });

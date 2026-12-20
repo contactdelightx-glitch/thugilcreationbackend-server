@@ -1,6 +1,7 @@
 const { Router } = require('express');
 const bcrypt = require('bcryptjs');
 const pool = require('../db');
+const { PAGES, KEYS: PAGE_KEYS } = require('../tenantAuth');
 
 const router = Router();
 
@@ -265,6 +266,97 @@ router.delete('/api/designers/:id', async (req, res) => {
     res.status(500).json({ error: 'Failed to delete designer' });
   } finally {
     client.release();
+  }
+});
+
+/**
+ * @openapi
+ * /api/designers/{id}/menu:
+ *   get:
+ *     tags: [Designers]
+ *     summary: The pages of the tenant admin this client is allowed to open
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: integer } }
+ *     responses:
+ *       200: { description: "{ email, pages: [{ key, label, allowed }] }" }
+ *       404: { description: No such client }
+ *   put:
+ *     tags: [Designers]
+ *     summary: Choose the pages this client may open in the tenant admin (the tenant site and routes follow it)
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: integer } }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema: { type: object, required: [items], properties: { items: { type: array, items: { type: string } } } }
+ *     responses:
+ *       200: { description: Saved }
+ *       400: { description: Unknown page }
+ */
+async function tenantRow(req, res) {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) { res.status(404).json({ error: 'Client not found' }); return null; }
+  const row = (await pool.query("SELECT id, email, menu FROM designers WHERE id = $1 AND type = 'tenant'", [id])).rows[0];
+  if (!row) res.status(404).json({ error: 'Client not found' });
+  return row || null;
+}
+const pagesOf = (menu) => PAGES.map((p) => ({ ...p, allowed: Array.isArray(menu) && menu.includes(p.key) }));
+
+router.get('/api/designers/:id/menu', async (req, res) => {
+  try {
+    const row = await tenantRow(req, res);
+    if (row) res.json({ email: row.email, pages: pagesOf(row.menu) });
+  } catch (err) {
+    console.error('GET /api/designers/:id/menu failed:', err.message);
+    res.status(500).json({ error: 'Failed to load the menu' });
+  }
+});
+
+router.put('/api/designers/:id/menu', async (req, res) => {
+  const items = req.body?.items;
+  if (!Array.isArray(items) || items.some((k) => !PAGE_KEYS.includes(k))) return res.status(400).json({ error: 'Choose pages from the list' });
+  try {
+    const row = await tenantRow(req, res);
+    if (!row) return;
+    const keep = PAGE_KEYS.filter((k) => items.includes(k)); // in the menu's own order, no repeats
+    await pool.query('UPDATE designers SET menu = $2::jsonb, updated_at = NOW() WHERE id = $1', [row.id, JSON.stringify(keep)]);
+    res.json({ email: row.email, pages: pagesOf(keep) });
+  } catch (err) {
+    console.error('PUT /api/designers/:id/menu failed:', err.message);
+    res.status(500).json({ error: 'Failed to save the menu' });
+  }
+});
+
+/**
+ * @openapi
+ * /api/designers/{id}/password:
+ *   put:
+ *     tags: [Designers]
+ *     summary: Set (or reset) the password a client uses to log in to the tenant admin. Stored only as a bcrypt hash
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: integer } }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema: { type: object, required: [password], properties: { password: { type: string, minLength: 8 } } }
+ *     responses:
+ *       200: { description: Saved }
+ *       400: { description: Password too short }
+ *       404: { description: No such client }
+ */
+router.put('/api/designers/:id/password', async (req, res) => {
+  const password = String(req.body?.password || '');
+  if (password.length < 8 || password.length > 200) return res.status(400).json({ error: 'Use 8 to 200 characters for the password' });
+  try {
+    const row = await tenantRow(req, res);
+    if (!row) return;
+    await pool.query('UPDATE designers SET password_hash = $2, updated_at = NOW() WHERE id = $1', [row.id, await bcrypt.hash(password, 10)]);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('PUT /api/designers/:id/password failed:', err.message);
+    res.status(500).json({ error: 'Failed to set the password' });
   }
 });
 

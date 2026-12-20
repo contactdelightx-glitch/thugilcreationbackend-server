@@ -27,6 +27,7 @@ const designOfferRoutes = require('./routes/designOffers');
 const courseOfferRoutes = require('./routes/courseOffers');
 const coursePackageRoutes = require('./routes/coursePackages');
 const adminAuthRoutes = require('./routes/adminAuth');
+const tenantRoutes = require('./routes/tenant');
 const { adminGate } = require('./adminGate');
 
 const app = express();
@@ -87,6 +88,7 @@ if (docsOn) {
 app.use('/api', adminGate);
 app.use(healthRoutes);
 app.use(adminAuthRoutes);
+app.use(tenantRoutes);
 app.use(userRoutes);
 app.use(designRoutes);
 app.use(imageRoutes);

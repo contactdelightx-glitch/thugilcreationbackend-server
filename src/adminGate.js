@@ -2,12 +2,13 @@
 //   /api/store/*   the public shop and the shopper's own pages (shoppers have their own login there)
 //   /api/auth/*    shopper login, sign-up and password reset
 //   /api/razorpay/webhook   Razorpay's server calls (checked with the webhook secret)
-//   /api/admin/auth/login   the admin login itself
+//   /api/admin/auth/login   the admin login itself (also used by tenants)
+//   /api/tenant/*  a client's own admin page; those routes check the tenant login themselves (tenantAuth.js)
 // The token comes in the Authorization header. For a plain GET (a picture or a download link in the admin, which cannot
 // send headers) it may also come as ?token=.
 const { verifyAdminToken } = require('./auth');
 
-const OPEN = [/^\/store(\/|$)/, /^\/auth(\/|$)/, /^\/razorpay\/webhook$/, /^\/admin\/auth\/login$/];
+const OPEN = [/^\/store(\/|$)/, /^\/auth(\/|$)/, /^\/razorpay\/webhook$/, /^\/admin\/auth\/login$/, /^\/admin\/auth\/me$/, /^\/tenant(\/|$)/];
 
 function adminGate(req, res, next) {
   // the automatic test runs call the admin routes directly; a test that checks the lock itself sets ADMIN_GATE_TEST=1
